@@ -2061,25 +2061,39 @@ _TLD_NS, _TLD_LOCK = {}, threading.Lock()
 LAST_SWEEP_SKIPPED = []
 
 
-def tld_servers(zone, resolver):
-    """IPv4 addresses of a zone's own authoritative nameservers (e.g. a-m.gtld-servers.net for com)."""
+TLD_NS_FALLBACK = {  # well-known registry nameservers, used when the lookup itself fails
+    "com": ["192.5.6.30", "192.33.14.30", "192.26.92.30", "192.31.80.30", "192.12.94.30", "192.35.51.30"],
+    "net": ["192.5.6.30", "192.33.14.30", "192.26.92.30", "192.31.80.30", "192.12.94.30", "192.35.51.30"],
+    "org": ["199.19.56.1", "199.249.112.1", "199.19.54.1", "199.249.120.1"],
+}
+
+
+def tld_servers(zone, resolver=None):
+    """IPv4 addresses of a zone's own authoritative nameservers (e.g. a-m.gtld-servers.net for com).
+    A failed lookup is not cached, so one hiccup doesn't disable a whole TLD for the run."""
     with _TLD_LOCK:
-        if zone in _TLD_NS:
+        if _TLD_NS.get(zone):
             return _TLD_NS[zone]
         ips = []
-        try:
-            for rr in list(resolver.resolve(zone + ".", "NS"))[:8]:
-                try:
-                    ips.append(next(iter(resolver.resolve(str(rr.target), "A"))).address)
-                except Exception:  # noqa: BLE001
-                    pass
-        except Exception:  # noqa: BLE001
-            pass
-        _TLD_NS[zone] = ips
+        for ns in ("1.1.1.1", "8.8.8.8", "9.9.9.9"):
+            res = make_resolver(ns)
+            try:
+                for rr in list(res.resolve(zone + ".", "NS"))[:8]:
+                    try:
+                        ips.append(next(iter(res.resolve(str(rr.target), "A"))).address)
+                    except Exception:  # noqa: BLE001
+                        pass
+            except Exception:  # noqa: BLE001
+                pass
+            if ips:
+                break
+        ips = ips or TLD_NS_FALLBACK.get(zone, [])
+        if ips:
+            _TLD_NS[zone] = ips
         return ips
 
 
-def registry_dns_sweep(domains, qps=120, workers=48, max_seconds=900, log=lambda m: None):
+def registry_dns_sweep(domains, qps=100, workers=48, max_seconds=900, log=lambda m: None):
     """Ask each TLD's *own* nameservers whether a domain is delegated - the plain-sight trick for sweeping
     hundreds of thousands of domains: public resolvers throttle bulk lookups, the registry servers answer
     authoritatively in milliseconds. NXDOMAIN there = not registered (or on registry hold; RDAP decides).
@@ -2091,10 +2105,10 @@ def registry_dns_sweep(domains, qps=120, workers=48, max_seconds=900, log=lambda
     res = make_resolver()
     limiter = RateLimiter(1.0 / qps)
     deadline = time.time() + max_seconds
-    done, lock, skipped = [0], threading.Lock(), [0]
+    done, lock, skipped, unknown, aborted = [0], threading.Lock(), [0], [0], [False]
 
     def one(d):
-        if time.time() > deadline:
+        if aborted[0] or time.time() > deadline:
             with lock:
                 skipped[0] += 1
             return d, "skip"
@@ -2104,10 +2118,13 @@ def registry_dns_sweep(domains, qps=120, workers=48, max_seconds=900, log=lambda
             return d, "unknown"
         q = dns.message.make_query(d + ".", dns.rdatatype.NS)
         st = "unknown"
-        for _ in range(2):
+        for attempt in range(2):
             limiter.wait()
             try:
-                r = dns.query.udp(q, random.choice(ips), timeout=3)
+                if attempt == 0:
+                    r = dns.query.udp(q, random.choice(ips), timeout=2.5)
+                else:  # UDP lost or filtered: try TCP once against another server
+                    r = dns.query.tcp(q, random.choice(ips), timeout=4)
             except Exception:  # noqa: BLE001
                 continue
             if r.rcode() == dns.rcode.NXDOMAIN:
@@ -2118,15 +2135,19 @@ def registry_dns_sweep(domains, qps=120, workers=48, max_seconds=900, log=lambda
                 break
         with lock:
             done[0] += 1
+            unknown[0] += st == "unknown"
+            if done[0] == 3000 and unknown[0] > 0.6 * done[0]:
+                aborted[0] = True  # registries aren't answering us right now - don't burn the whole slot
+                log(f"    registry DNS isn't answering ({unknown[0]:,} of 3,000 unanswered) - stopping, will retry next run")
             if done[0] % 20000 == 0:
-                log(f"    registry DNS {done[0]:,}/{len(domains):,}")
+                log(f"    registry DNS {done[0]:,}/{len(domains):,} ({unknown[0]:,} unanswered)")
         return d, st
 
     with ThreadPoolExecutor(workers) as ex:
         res_ = list(ex.map(one, domains))
     LAST_SWEEP_SKIPPED[:] = [d for d, st in res_ if st == "skip"]
     if skipped[0]:
-        log(f"    registry sweep time cap: {skipped[0]:,} left for the next run")
+        log(f"    registry sweep stopped: {skipped[0]:,} left for the next run")
     return {d: st for d, st in res_ if st in ("nxdomain", "unknown")}
 
 
@@ -2403,6 +2424,8 @@ def list_sweep_records(cursors, known, log=print, wiki_slice=40000, wp_slice=250
     sess = requests.Session()
     sess.headers["User-Agent"] = UA
 
+    starts = {}
+
     def take(name, rows, n):
         if not rows:
             log(f"  {name}: list not built yet (run the weekly collect workflow)")
@@ -2411,6 +2434,7 @@ def list_sweep_records(cursors, known, log=print, wiki_slice=40000, wp_slice=250
         if start >= len(rows):
             start = 0
         cursors[name] = start + n
+        starts[name] = start
         out = [r for r in rows[start:start + n] if r and r[0] not in known and registrable(r[0]) == r[0]
                and not RESTRICTED_RE.search(r[0]) and not SPAM_RE.search(r[0].split(".")[0])]
         log(f"  {name}: entries {start + 1:,}-{start + n:,} of {len(rows):,} ({len(out):,} new to check)")
@@ -2423,8 +2447,19 @@ def list_sweep_records(cursors, known, log=print, wiki_slice=40000, wp_slice=250
     doms = list(dict.fromkeys([r[0] for r in wiki] + [r[0] for r in wp] + [r[0] for r in crypto] + [r[0] for r in pkgs]))
     if not doms:
         return recs
-    swept = registry_dns_sweep(doms, max_seconds=sweep_seconds, log=log)
-    log(f"  {len(swept):,} of {len(doms):,} not delegated at the registry")
+    LAST_SWEEP_SKIPPED.clear()
+    raw = registry_dns_sweep(doms, max_seconds=sweep_seconds, log=log)
+    swept = {d for d, st in raw.items() if st == "nxdomain"}
+    unk = [d for d, st in raw.items() if st == "unknown"][:3000]
+    if unk:
+        swept |= set(dns_sweep(unk, log=log, max_seconds=240))
+    log(f"  {len(swept):,} of {len(doms):,} not delegated ({len(unk):,} checked via public resolvers)")
+    # whatever the time cap skipped is retried next run: rewind each list's cursor to its first skipped entry
+    skipped = set(LAST_SWEEP_SKIPPED)
+    for name, rows_ in (("wikicount", wiki), ("wordpress", wp), ("crypto", crypto), ("packages", pkgs)):
+        first = next((i for i, r in enumerate(rows_) if r[0] in skipped), None)
+        if first is not None and name in starts:
+            cursors[name] = starts[name] + first
     n_api = 0
     for r in wiki:
         d = r[0]
