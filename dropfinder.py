@@ -601,6 +601,7 @@ CC_INDEX = "https://index.commoncrawl.org/graphinfo.json"
 CC_BASE = "https://data.commoncrawl.org/projects/hyperlinkgraph"
 
 
+CC_RANKS_URL = [None]
 CC_TOTAL = 1.0e8  # rows in a Common Crawl domain-ranks file; one fixed scale so scores compare across runs
 
 
@@ -623,6 +624,7 @@ def cc_web_ranks(domains, session=None, log=lambda m: None, max_seconds=1200, ur
         return {}
     s = session or requests.Session()
     s.headers["User-Agent"] = UA
+    url = url or CC_RANKS_URL[0]
     if url is None:
         rel = None
         for attempt in range(3):
@@ -635,6 +637,7 @@ def cc_web_ranks(domains, session=None, log=lambda m: None, max_seconds=1200, ur
         if not rel:
             return {}
         url = f"{CC_BASE}/{rel}/domain/{rel}-domain-ranks.txt.gz"
+        CC_RANKS_URL[0] = url  # the index server is flaky late in a run; reuse what we found earlier
         log(f"  streaming {rel} domain ranks...")
     found, total, buf, t_end = {}, 0, b"", time.time() + max_seconds
     dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
@@ -850,6 +853,11 @@ def quality_score(r):
     import math
     reasons = []
     q = 0.0
+    wl = max([int(m.group(1).replace(",", "")) for s_ in (r.get("sources") or [])
+              for m in [re.search(r"linked ([\d,]+) times across Wikipedia", s_.get("anchor") or "")] if m] or [0])
+    if wl >= 10:
+        q += min(20, 6 * math.log10(wl))
+        reasons.append(f"linked {wl:,} times from Wikipedia")
     ry = r.get("real_years")
     if ry not in (None, ""):
         pts = min(float(ry), 15) / 15 * 35
@@ -2479,6 +2487,8 @@ def list_sweep_records(cursors, known, log=print, wiki_slice=40000, wp_slice=250
         d = r[0]
         if d not in swept or len(r) < 5:
             continue
+        if r[2] == "plugin" and int(r[1] or 0) < 50000:  # plugin pages are nofollow and rarely leave credits
+            continue
         inst, kind, slug, name = r[1], r[2], r[3], r[4]
         src = f"https://wordpress.org/{kind}s/{slug}/"
         rec = _rec(src, "wordpress.org", f"http://{d}/",
@@ -2554,7 +2564,7 @@ def graph_scan(pairs, info, log, label, sweep="public", max_seconds=900, max_dea
 
 
 def hunt(data_path="data/candidates.json", csv_path="data/latest.csv", budget_minutes=40, sites=100,
-         wiki_months=2, wiki_limit=150, seeds_file="seeds.txt", opr_key=None, workers=24, max_keep=6000,
+         wiki_months=2, wiki_limit=150, seeds_file="seeds.txt", opr_key=None, workers=24, max_keep=15000,
          seed=None, hn_months=4, debian_sample=1500, cordis_sample=1500, cc_ranks=True,
          sd_pages=0, majestic_batch=0, cc_batch=150000, sweep_minutes=15, wayback_checks=800, wikidata_types=8,
          publisher_sites=9, wikidata_old=3000, dmoz_sample=3000, resource_domains=4, watch_top=1500, wiki_slice=40000, wp_slice=25000, slashdot_years=3, log=print):
