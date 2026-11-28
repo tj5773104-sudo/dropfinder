@@ -1,0 +1,13 @@
+# DropFinder web app. Light: it just serves pages and reads its data from GitHub.
+# The heavy data collection (hunts) stays on GitHub Actions - do NOT run it on this box.
+services:
+  dropfinder:
+    build: ..
+    image: dropfinder:latest
+    restart: unless-stopped
+    environment:
+      - PORT=8000
+      - ADMIN_TOKEN=${ADMIN_TOKEN:?set ADMIN_TOKEN to any secret string}
+      # DATA_URL / SELFCHECK_URL default to the project's GitHub raw files; no need to set them.
+    ports:
+      - "127.0.0.1:8000:8000"   # only the local reverse proxy reaches it
