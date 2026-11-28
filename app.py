@@ -362,6 +362,8 @@ SELFCHECK_URL = os.environ.get("SELFCHECK_URL",
                                "https://raw.githubusercontent.com/tj5773104-sudo/dropfinder/main/data/selfcheck.json")
 LOCAL_SELFCHECK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "selfcheck.json")
 _SC = {"at": 0, "data": None}
+_LAST_SELFCHECK = {"data": None}   # most recent manual scan from the dashboard (until the instance restarts)
+SCAN_JOBS = {}
 
 
 def admin_ok():
@@ -372,6 +374,8 @@ def admin_ok():
 
 
 def load_selfcheck():
+    if _LAST_SELFCHECK["data"] is not None:
+        return _LAST_SELFCHECK["data"]
     with LOCK:
         if _SC["data"] is not None and time.time() - _SC["at"] < 120:
             return _SC["data"]
@@ -414,6 +418,39 @@ def admin_selfcheck_json():
     return jsonify(load_selfcheck() or {})
 
 
+@app.post("/admin/scan")
+def admin_scan():
+    if not admin_ok():
+        abort(404)
+    body = request.get_json(silent=True) or {}
+    raw = str(body.get("sites", "")).replace(",", "\n")
+    sites = [x.strip() for x in raw.splitlines() if x.strip()][:8]
+    if not sites:
+        return jsonify(error="Enter at least one domain."), 400
+    jid = uuid.uuid4().hex[:12]
+    SCAN_JOBS[jid] = {"status": "running", "started": time.time(), "sites": sites}
+    for k in [k for k, v in SCAN_JOBS.items() if time.time() - v.get("started", 0) > 1800]:
+        SCAN_JOBS.pop(k, None)
+
+    def work():
+        try:
+            data = df.selfcheck(sites, out_path=LOCAL_SELFCHECK, pages_per_site=3, log=lambda m: None)
+            _LAST_SELFCHECK["data"] = data
+            SCAN_JOBS[jid] = {"status": "done"}
+        except Exception as e:  # noqa: BLE001
+            SCAN_JOBS[jid] = {"status": "error", "error": f"{type(e).__name__}: {e}"[:200]}
+
+    threading.Thread(target=work, daemon=True).start()
+    return jsonify(id=jid)
+
+
+@app.get("/admin/scan/<jid>")
+def admin_scan_status(jid):
+    if not admin_ok():
+        abort(404)
+    return jsonify(SCAN_JOBS.get(jid) or {"status": "unknown"})
+
+
 LOGIN_PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>DropFinder admin</title>
 <body style="font:15px system-ui;max-width:360px;margin:12vh auto;padding:0 16px">
@@ -443,10 +480,23 @@ td.r{word-break:break-all}td.r span{color:#667085;font-size:12px}
 .st{font-weight:600;color:#137333}details{margin:2px 0}summary{cursor:pointer;color:#667085;font-size:13px;padding:6px 14px}
 .empty{padding:14px;color:#667085}a{color:#1f5fd1}
 .note{background:#eef4ff;border:1px solid #d3e0fb;border-radius:8px;padding:10px 12px;font-size:13px;margin:10px 0}
+.scan{background:#fff;border:1px solid #e3e8ef;border-radius:10px;padding:14px;margin-bottom:16px}
+.scan h3{margin:0 0 8px;font-size:14px}.scan textarea{width:100%;min-height:90px;font:13px ui-monospace,Menlo,monospace;
+  padding:9px;border:1px solid #cdd5df;border-radius:8px;resize:vertical}
+.scan .row{display:flex;gap:10px;align-items:center;margin-top:9px;flex-wrap:wrap}
+.scan button{font:inherit;font-weight:600;padding:9px 18px;border:0;border-radius:8px;background:#1f5fd1;color:#fff;cursor:pointer}
+.scan button[disabled]{opacity:.6;cursor:default}.scan .msg{font-size:13px;color:#667085}
 </style></head><body>
 <header><div><h1>DropFinder admin</h1><span class=sub>Self-check: your sites' exposure to expired / available resource domains</span></div>
 <div class=sub>{% if sc %}Scanned {{ sc.generated }}{% else %}No scan yet{% endif %}</div></header>
 <main>
+<div class=scan>
+  <h3>Scan your sites</h3>
+  <div class=msg>Your own domains only, one per line (up to 8 at a time). Checks each page's scripts, iframes, styles and images.</div>
+  <textarea id=sites placeholder="tradingmind.net&#10;mintpress.xyz">{% for s in sc.sites %}{{ s.site }}
+{% endfor %}</textarea>
+  <div class=row><button id=run>Run scan</button><span class=msg id=smsg></span></div>
+</div>
 {% if not sc %}
   <div class=note>No self-check has run yet. Add your domains to <code>data/assets.txt</code> (one per line) and run the
   <b>self-check</b> GitHub Action (Actions → self-check → Run workflow), or <code>python dropfinder.py selfcheck</code>.</div>
@@ -485,6 +535,20 @@ td.r{word-break:break-all}td.r span{color:#667085;font-size:12px}
   </div>
   {% endfor %}
 {% endif %}
+<script>
+const run=document.getElementById("run"),ta=document.getElementById("sites"),msg=document.getElementById("smsg");
+try{const saved=localStorage.getItem("df-assets");if(saved&&!ta.value.trim())ta.value=saved}catch(e){}
+run.onclick=async()=>{const sites=ta.value.trim();if(!sites){msg.textContent="Add at least one domain.";return}
+  try{localStorage.setItem("df-assets",sites)}catch(e){}
+  run.disabled=true;msg.textContent="Scanning... this can take up to a minute.";
+  try{const r=await fetch("/admin/scan",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sites})});
+    const j=await r.json();if(!r.ok||!j.id){msg.textContent=j.error||"Could not start.";run.disabled=false;return}
+    const poll=async()=>{const s=await (await fetch("/admin/scan/"+j.id)).json();
+      if(s.status==="done"){msg.textContent="Done - refreshing...";location.reload();return}
+      if(s.status==="error"){msg.textContent="Error: "+(s.error||"scan failed");run.disabled=false;return}
+      setTimeout(poll,2000)};setTimeout(poll,2000);
+  }catch(e){msg.textContent="Network error - try again.";run.disabled=false}};
+</script>
 </main></body></html>"""
 
 
