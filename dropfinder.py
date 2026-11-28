@@ -2919,6 +2919,164 @@ def selftest():
     print("selftest: all checks passed")
 
 
+
+# ====================================================================================================
+# Self-check: scan sites YOU control for subresources loaded from expired / available domains.
+# Scoped to your own assets on purpose - it reports your exposure so you can fix it. It does NOT, and
+# must not, be turned into a reverse scan that maps other people's live sites to registerable domains.
+# ====================================================================================================
+SUBRES_SEV = {
+    "script": "high", "iframe": "high", "object": "high", "embed": "high", "preload-script": "high",
+    "stylesheet": "medium", "preload-style": "medium", "import": "high",
+    "img": "low", "media": "low", "poster": "low", "icon": "low", "track": "low", "prefetch": "info",
+}
+RISK_STATUSES = {"AVAILABLE", "LIKELY_AVAILABLE", "PENDING_DELETE", "REDEMPTION", "EXPIRED_GRACE"}
+
+
+class SubresourceParser(HTMLParser):
+    """Collect every URL a page loads a resource from (not plain <a> links - those don't execute)."""
+
+    def __init__(self):
+        super().__init__()
+        self.found = []  # (kind, url)
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: (v or "") for k, v in attrs}
+        if tag == "script" and a.get("src"):
+            self.found.append(("script", a["src"]))
+        elif tag == "iframe" and a.get("src"):
+            self.found.append(("iframe", a["src"]))
+        elif tag == "object" and a.get("data"):
+            self.found.append(("object", a["data"]))
+        elif tag == "embed" and a.get("src"):
+            self.found.append(("embed", a["src"]))
+        elif tag == "img" and a.get("src"):
+            self.found.append(("img", a["src"]))
+        elif tag in ("audio", "video", "source") and a.get("src"):
+            self.found.append(("media", a["src"]))
+        elif tag == "video" and a.get("poster"):
+            self.found.append(("poster", a["poster"]))
+        elif tag == "track" and a.get("src"):
+            self.found.append(("track", a["src"]))
+        elif tag == "link" and a.get("href"):
+            rel = a.get("rel", "").lower()
+            as_ = a.get("as", "").lower()
+            if "stylesheet" in rel:
+                self.found.append(("stylesheet", a["href"]))
+            elif rel in ("preload", "modulepreload"):
+                self.found.append(("preload-script" if as_ in ("script", "worker", "") and rel == "modulepreload"
+                                    else "preload-script" if as_ == "script"
+                                    else "preload-style" if as_ == "style" else "prefetch", a["href"]))
+            elif rel == "prefetch":
+                self.found.append(("prefetch", a["href"]))
+            elif "icon" in rel:
+                self.found.append(("icon", a["href"]))
+
+
+def extract_subresources(html, page_url):
+    p = SubresourceParser()
+    try:
+        p.feed(html)
+    except Exception:  # noqa: BLE001
+        pass
+    out = []
+    for kind, url in p.found:
+        full = urljoin(page_url, url.strip())
+        if urlparse(full).scheme in ("http", "https"):
+            out.append((kind, full))
+    # inline @import / url() in <style> blocks and style attributes
+    for m in re.finditer(r"""url\(\s*['"]?(https?://[^'")]+)""", html):
+        out.append(("import", m.group(1)))
+    return out
+
+
+def selfcheck(sites, out_path="data/selfcheck.json", pages_per_site=5, log=print):
+    """Fetch each of YOUR sites, list every external resource it loads, and flag the ones whose domain is
+    expired or available (a dangling subresource someone else could register and serve content from)."""
+    sess = requests.Session()
+    sess.headers["User-Agent"] = UA
+    raw, resource_domains, site_meta = [], set(), []
+    for site in sites:
+        site = (registrable(site) or site).strip().lower()
+        if not site:
+            continue
+        home = None
+        for u in (f"https://{site}/", f"http://{site}/"):
+            home = fetch_html(u, sess, max_bytes=3_000_000)
+            if home:
+                break
+        if not home:
+            site_meta.append({"site": site, "error": "could not fetch the site", "pages": 0})
+            log(f"  {site}: could not fetch")
+            continue
+        html, _, base = home
+        pages = {base: html}
+        # follow a few same-site internal links so we cover more than the homepage
+        internal = []
+        for m in re.finditer(r'href="([^"#?]+)"', html):
+            full = urljoin(base, m.group(1))
+            h = urlparse(full).hostname or ""
+            if registrable(h) == site and full not in pages and full.split("#")[0] not in internal:
+                internal.append(full.split("#")[0])
+        for u in internal[: max(0, pages_per_site - 1)]:
+            r = fetch_html(u, sess, max_bytes=3_000_000)
+            if r:
+                pages[r[2]] = r[0]
+        seen = set()
+        for purl, phtml in pages.items():
+            for kind, rurl in extract_subresources(phtml, purl):
+                host = urlparse(rurl).hostname or ""
+                rd = registrable(host)
+                key = (kind, rd, host)
+                if rd and rd != site and is_public_host(host) and key not in seen:
+                    seen.add(key)
+                    raw.append({"site": site, "kind": kind, "resource": rurl, "resource_domain": rd, "page": purl})
+                    resource_domains.add(rd)
+        site_meta.append({"site": site, "pages": len(pages)})
+        log(f"  {site}: {len(pages)} page(s), {len([r for r in raw if r['site'] == site])} external resources")
+    log(f"Checking {len(resource_domains)} external resource domains...")
+    status = status_check(sorted(resource_domains), rdap_all=True, log=log) if resource_domains else {}
+    # confirm the risky ones are really registerable via StableDomains
+    for d, rec in status.items():
+        if rec.get("status") in ("AVAILABLE", "LIKELY_AVAILABLE"):
+            info = stabledomains_check(d, sess)
+            if info.get("sd_available") == "no":
+                rec["status"] = "REGISTERED"
+            elif info.get("sd_available") == "yes":
+                rec["sd_available"] = "yes"
+    sev_rank = {"high": 0, "medium": 1, "low": 2, "info": 3}
+    for r in raw:
+        rec = status.get(r["resource_domain"]) or {}
+        r["status"] = rec.get("status", "UNKNOWN")
+        r["severity"] = SUBRES_SEV.get(r["kind"], "low")
+        r["risk"] = r["status"] in RISK_STATUSES
+    risky = sorted([r for r in raw if r["risk"]], key=lambda r: (sev_rank.get(r["severity"], 9), r["site"]))
+    by_site = {}
+    for m in site_meta:
+        by_site[m["site"]] = {**m, "external": [], "risky": []}
+    for r in raw:
+        b = by_site.get(r["site"])
+        if b is not None:
+            b["external"].append(r)
+            if r["risk"]:
+                b["risky"].append(r)
+    out = {
+        "generated": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "sites": list(by_site.values()),
+        "summary": {
+            "sites": len(site_meta),
+            "external_domains": len(resource_domains),
+            "risky": len(risky),
+            "high": sum(1 for r in risky if r["severity"] == "high"),
+        },
+    }
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    json.dump(out, open(out_path, "w"), indent=1)
+    s = out["summary"]
+    log(f"Self-check done: {s['risky']} dangling resources ({s['high']} high severity) across {s['sites']} site(s) -> {out_path}")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -2989,6 +3147,23 @@ def main():
         collect_wordpress(os.path.join(a.out, "wordpress.tsv.gz")) if a.only in (None, "wordpress") else 0,
         collect_packages(os.path.join(a.out, "packages.tsv.gz")) if a.only in (None, "packages") else 0,
         collect_coingecko(os.path.join(a.out, "coingecko.tsv.gz")) if a.only in (None, "coingecko") else 0])
+    sc = sub.add_parser("selfcheck", help="scan YOUR OWN sites for resources loaded from expired/available domains")
+    sc.add_argument("--sites", default="", help="comma-separated domains (default: read data/assets.txt)")
+    sc.add_argument("--assets", default="data/assets.txt")
+    sc.add_argument("--out", default="data/selfcheck.json")
+    sc.add_argument("--pages", type=int, default=5)
+
+    def _run_selfcheck(a):
+        sites = [x.strip() for x in a.sites.split(",") if x.strip()]
+        if not sites and os.path.exists(a.assets):
+            sites = [ln.split("#")[0].strip() for ln in open(a.assets) if ln.split("#")[0].strip()]
+        if not sites:
+            print("No sites. Put your domains in data/assets.txt (one per line) or pass --sites.")
+            return
+        selfcheck(sites, a.out, pages_per_site=a.pages)
+
+    sc.set_defaults(fn=_run_selfcheck)
+
     sub.add_parser("selftest", help="offline tests").set_defaults(fn=lambda a: selftest())
     args = ap.parse_args()
     args.fn(args)

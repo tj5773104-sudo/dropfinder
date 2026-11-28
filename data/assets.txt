@@ -1,0 +1,4 @@
+# DropFinder self-check: your OWN sites only, one domain per line.
+# These are scanned for scripts/images/iframes loaded from expired or available domains.
+tradingmind.net
+mintpress.xyz

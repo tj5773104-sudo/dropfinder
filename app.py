@@ -8,6 +8,7 @@ Run locally:   pip install -r requirements.txt && python app.py      (http://loc
 Production:    gunicorn app:app --workers 1 --threads 8 --timeout 120   (ONE worker: jobs live in memory)
 """
 import io
+import json
 import os
 import threading
 import time
@@ -352,6 +353,139 @@ def drops_rss():
             f"<link>{x(request.url_root)}</link><description>Backlinked domains that just dropped</description>{items}"
             "</channel></rss>")
     return Response(body, mimetype="application/rss+xml")
+
+
+import hmac
+
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
+SELFCHECK_URL = os.environ.get("SELFCHECK_URL",
+                               "https://raw.githubusercontent.com/tj5773104-sudo/dropfinder/main/data/selfcheck.json")
+LOCAL_SELFCHECK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "selfcheck.json")
+_SC = {"at": 0, "data": None}
+
+
+def admin_ok():
+    if not ADMIN_TOKEN:
+        return False
+    tok = request.cookies.get("df_admin", "") or request.args.get("key", "")
+    return hmac.compare_digest(tok, ADMIN_TOKEN)
+
+
+def load_selfcheck():
+    with LOCK:
+        if _SC["data"] is not None and time.time() - _SC["at"] < 120:
+            return _SC["data"]
+    data = None
+    try:
+        r = requests.get(SELFCHECK_URL, timeout=20, headers={"User-Agent": df.UA})
+        if r.status_code == 200:
+            data = r.json()
+    except Exception:  # noqa: BLE001
+        data = None
+    if data is None and os.path.exists(LOCAL_SELFCHECK):
+        try:
+            data = json.load(open(LOCAL_SELFCHECK))
+        except Exception:  # noqa: BLE001
+            data = None
+    with LOCK:
+        _SC.update(at=time.time(), data=data)
+    return data
+
+
+@app.get("/admin")
+def admin():
+    if not ADMIN_TOKEN:
+        return Response("<p style='font:15px system-ui;margin:40px'>Admin is locked until you set an "
+                        "<b>ADMIN_TOKEN</b> environment variable on the server, then open "
+                        "<code>/admin?key=YOUR_TOKEN</code>.</p>", mimetype="text/html")
+    if not admin_ok():
+        return Response(LOGIN_PAGE, mimetype="text/html")
+    sc = load_selfcheck()
+    resp = Response(render_template_string(ADMIN_PAGE, sc=sc, repo=os.environ.get("REPO", "tj5773104-sudo/dropfinder")))
+    if request.args.get("key"):
+        resp.set_cookie("df_admin", request.args["key"], max_age=30 * 86400, httponly=True, samesite="Lax")
+    return resp
+
+
+@app.get("/admin/selfcheck.json")
+def admin_selfcheck_json():
+    if not admin_ok():
+        abort(404)
+    return jsonify(load_selfcheck() or {})
+
+
+LOGIN_PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>DropFinder admin</title>
+<body style="font:15px system-ui;max-width:360px;margin:12vh auto;padding:0 16px">
+<h2>DropFinder admin</h2><form method=get action="/admin">
+<p>Enter your admin key:</p><input name=key type=password autofocus style="width:100%;padding:10px;font:inherit;border:1px solid #ccc;border-radius:8px">
+<button style="margin-top:10px;padding:10px 16px;font:inherit;border:0;border-radius:8px;background:#1f5fd1;color:#fff">Enter</button>
+</form></body>"""
+
+ADMIN_PAGE = r"""<!doctype html><html lang=en><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>Admin - self-check</title>
+<style>
+*{box-sizing:border-box}body{font:14px/1.45 system-ui,-apple-system,sans-serif;color:#1b2430;margin:0;background:#f6f8fb}
+header{background:#fff;border-bottom:1px solid #e3e8ef;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+h1{font-size:17px;margin:0}.sub{color:#667085;font-size:13px}
+main{max-width:1000px;margin:0 auto;padding:12px 16px 60px}
+.cards{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 18px}
+.card{background:#fff;border:1px solid #e3e8ef;border-radius:10px;padding:12px 16px;min-width:120px}
+.card b{font-size:22px;display:block}.card.hi b{color:#b42318}
+.site{background:#fff;border:1px solid #e3e8ef;border-radius:10px;margin-bottom:14px;overflow:hidden}
+.site>h2{font-size:15px;margin:0;padding:10px 14px;border-bottom:1px solid #eef1f5;display:flex;justify-content:space-between;gap:8px}
+.ok{color:#137333;font-weight:400;font-size:13px}.err{color:#b42318;font-size:13px;font-weight:400}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:7px 14px;border-bottom:1px solid #f0f2f5;vertical-align:top}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.03em;color:#667085}
+td.r{word-break:break-all}td.r span{color:#667085;font-size:12px}
+.sev{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:9px}
+.sev.high{background:#fdecea;color:#b42318}.sev.medium{background:#fff4e5;color:#b35c00}.sev.low{background:#eef2f7;color:#3b4656}
+.st{font-weight:600;color:#137333}details{margin:2px 0}summary{cursor:pointer;color:#667085;font-size:13px;padding:6px 14px}
+.empty{padding:14px;color:#667085}a{color:#1f5fd1}
+.note{background:#eef4ff;border:1px solid #d3e0fb;border-radius:8px;padding:10px 12px;font-size:13px;margin:10px 0}
+</style></head><body>
+<header><div><h1>DropFinder admin</h1><span class=sub>Self-check: your sites' exposure to expired / available resource domains</span></div>
+<div class=sub>{% if sc %}Scanned {{ sc.generated }}{% else %}No scan yet{% endif %}</div></header>
+<main>
+{% if not sc %}
+  <div class=note>No self-check has run yet. Add your domains to <code>data/assets.txt</code> (one per line) and run the
+  <b>self-check</b> GitHub Action (Actions → self-check → Run workflow), or <code>python dropfinder.py selfcheck</code>.</div>
+{% else %}
+  <div class=cards>
+    <div class=card><b>{{ sc.summary.sites }}</b>sites scanned</div>
+    <div class=card><b>{{ sc.summary.external_domains }}</b>external resource domains</div>
+    <div class="card {% if sc.summary.risky %}hi{% endif %}"><b>{{ sc.summary.risky }}</b>dangling resources</div>
+    <div class="card {% if sc.summary.high %}hi{% endif %}"><b>{{ sc.summary.high }}</b>high severity</div>
+  </div>
+  <div class=note><b>How to read this:</b> a “dangling” resource is one your site loads from a domain that is now expired or
+  available. If someone registers that domain they can serve whatever they like in its place — <b>high</b> means it runs
+  code on your pages (scripts, iframes), so fix those first by re-pointing or removing the reference, or re-registering the
+  domain yourself. If the resource belongs to a shared platform/CDN you use, notify that provider.</div>
+  {% for site in sc.sites %}
+  <div class=site>
+    <h2><span>{{ site.site }}</span>
+      {% if site.error %}<span class=err>{{ site.error }}</span>
+      {% elif site.risky %}<span class=err>{{ site.risky|length }} to fix</span>
+      {% else %}<span class=ok>&#10003; no dangling resources</span>{% endif %}</h2>
+    {% if site.risky %}
+    <table><thead><tr><th>Severity</th><th>Type</th><th>Resource it loads</th><th>Domain</th><th>Status</th></tr></thead><tbody>
+    {% for f in site.risky %}
+      <tr><td><span class="sev {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.kind }}</td>
+      <td class=r>{{ f.resource }}<br><span>on {{ f.page }}</span></td>
+      <td class=r>{{ f.resource_domain }}</td><td class=st>{{ f.status.replace('_',' ').title() }}</td></tr>
+    {% endfor %}
+    </tbody></table>
+    {% elif not site.error %}<div class=empty>No dangling resources. {{ site.external|length }} external resource domains checked, all registered.</div>{% endif %}
+    {% if site.external %}
+    <details><summary>All {{ site.external|length }} external resources on {{ site.site }}</summary>
+      <table><tbody>{% for f in site.external %}
+      <tr><td>{{ f.kind }}</td><td class=r>{{ f.resource_domain }}</td><td class=st style="color:{% if f.risk %}#b42318{% else %}#667085{% endif %}">{{ f.status.replace('_',' ').title() }}</td></tr>
+      {% endfor %}</tbody></table></details>
+    {% endif %}
+  </div>
+  {% endfor %}
+{% endif %}
+</main></body></html>"""
 
 
 TABLE_PAGE = r"""<!doctype html>
