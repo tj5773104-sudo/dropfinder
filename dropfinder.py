@@ -1733,7 +1733,7 @@ CSV_COLS = ["domain", "status", "quality", "score", "dofollow_sources", "nofollo
             "more_sources", "first_seen", "last_checked"]
 
 
-def harvest(seeds=(), depth=1, max_pages=30, delay=1.0, workers=8, wiki_categories=(), wiki_limit=300,
+def harvest(seeds=(), depth=1, max_pages=30, delay=1.0, workers=8, wiki_categories=(), wiki_limit=300, wiki_cap=2500,
             github_query=None, github_limit=30, public_only=False, sitemaps=False, ranked_sites=(),
             deadline=None, hn_months=0, debian_sample=0, cordis_sample=0, rng=random, wikidata_types=0,
             publisher_sites=0, wikidata_old=0, dmoz_sample=0, resource_domains=0, slashdot_years=0, log=lambda msg: None):
@@ -1775,6 +1775,7 @@ def harvest(seeds=(), depth=1, max_pages=30, delay=1.0, workers=8, wiki_categori
             for recs in ex.map(one_ranked, ranked_sites):
                 records.extend(recs)
         log(f"  ranked sites gave {len(records)} links")
+    wiki_recs = []
     for cat in wiki_categories or []:
         if crawler.expired():
             break
@@ -1785,7 +1786,12 @@ def harvest(seeds=(), depth=1, max_pages=30, delay=1.0, workers=8, wiki_categori
             log(f"  Wikipedia failed: {e}")
             recs = []
         log(f"  {len(recs)} external links")
-        records.extend(recs)
+        wiki_recs.extend(recs)
+    if wiki_cap and len(wiki_recs) > wiki_cap:  # don't let Wikipedia drown out the other sources
+        rng.shuffle(wiki_recs)
+        wiki_recs = wiki_recs[:wiki_cap]
+        log(f"  capped Wikipedia to {wiki_cap} links this run")
+    records.extend(wiki_recs)
     for label_, fn, arg in (("Hacker News front-page stories", hn_links, hn_months),
                             ("Debian package homepages", debian_links, debian_sample),
                             ("EU research project websites", cordis_links, cordis_sample)):
@@ -2564,7 +2570,7 @@ def graph_scan(pairs, info, log, label, sweep="public", max_seconds=900, max_dea
 
 
 def hunt(data_path="data/candidates.json", csv_path="data/latest.csv", budget_minutes=40, sites=100,
-         wiki_months=2, wiki_limit=150, seeds_file="seeds.txt", opr_key=None, workers=24, max_keep=15000,
+         wiki_months=2, wiki_limit=90, seeds_file="seeds.txt", opr_key=None, workers=24, max_keep=15000,
          seed=None, hn_months=4, debian_sample=1500, cordis_sample=1500, cc_ranks=True,
          sd_pages=0, majestic_batch=0, cc_batch=150000, sweep_minutes=15, wayback_checks=800, wikidata_types=8,
          publisher_sites=9, wikidata_old=3000, dmoz_sample=3000, resource_domains=4, watch_top=1500, wiki_slice=40000, wp_slice=25000, slashdot_years=3, log=print):
