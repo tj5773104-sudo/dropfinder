@@ -1,5 +1,5 @@
 {
- "generated": "2026-11-28T19:08:21Z",
+ "generated": "2026-11-30T17:23:09Z",
  "sites": [
   {
    "site": "tradingmind.net",
@@ -34,12 +34,72 @@
    "external": [
     {
      "site": "mintpress.xyz",
+     "kind": "icon",
+     "resource": "https://memepress.xyz/assets/brand/mp-mark.svg",
+     "resource_domain": "memepress.xyz",
+     "page": "https://memepress.xyz/",
+     "status": "REGISTERED",
+     "severity": "low",
+     "risk": false
+    },
+    {
+     "site": "mintpress.xyz",
+     "kind": "prefetch",
+     "resource": "https://memepress.xyz/assets/hero/mp-hero-girl-v1-560.avif",
+     "resource_domain": "memepress.xyz",
+     "page": "https://memepress.xyz/",
+     "status": "REGISTERED",
+     "severity": "info",
+     "risk": false
+    },
+    {
+     "site": "mintpress.xyz",
      "kind": "stylesheet",
      "resource": "https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Unbounded:wght@700;800;900&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600;700&family=Oswald:wght@500;600;700&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap",
      "resource_domain": "googleapis.com",
-     "page": "https://mintpress.xyz/",
+     "page": "https://memepress.xyz/",
      "status": "REGISTERED",
      "severity": "medium",
+     "risk": false
+    },
+    {
+     "site": "mintpress.xyz",
+     "kind": "script",
+     "resource": "https://memepress.xyz/assets/index-C74aCrUe.js",
+     "resource_domain": "memepress.xyz",
+     "page": "https://memepress.xyz/",
+     "status": "REGISTERED",
+     "severity": "high",
+     "risk": false
+    },
+    {
+     "site": "mintpress.xyz",
+     "kind": "preload-script",
+     "resource": "https://memepress.xyz/assets/jsx-runtime-d5rYQebX.js",
+     "resource_domain": "memepress.xyz",
+     "page": "https://memepress.xyz/",
+     "status": "REGISTERED",
+     "severity": "high",
+     "risk": false
+    },
+    {
+     "site": "mintpress.xyz",
+     "kind": "stylesheet",
+     "resource": "https://memepress.xyz/assets/index-B5rbBqok.css",
+     "resource_domain": "memepress.xyz",
+     "page": "https://memepress.xyz/",
+     "status": "REGISTERED",
+     "severity": "medium",
+     "risk": false
+    },
+    {
+     "site": "mintpress.xyz",
+     "kind": "img",
+     "resource": "https://memepress.xyz/assets/hero/mp-hero-nebula-v1-1168.webp",
+     "resource_domain": "memepress.xyz",
+     "page": "https://memepress.xyz/",
+     "status": "REGISTERED",
+     "severity": "low",
      "risk": false
     }
    ],
@@ -48,7 +108,7 @@
  ],
  "summary": {
   "sites": 2,
-  "external_domains": 2,
+  "external_domains": 3,
   "risky": 0,
   "high": 0
  }
