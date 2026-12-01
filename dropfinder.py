@@ -1218,6 +1218,106 @@ def resource_page_links(domains=4, per_domain=30, crawler=None, rng=random, log=
     return out
 
 
+# ---- university LibGuides: curated, dofollow external link lists on library (.edu) domains -----------
+LIBGUIDE_HOSTS = ["libguides.com", "libapps.com", "guides.library.harvard.edu", "libguides.mit.edu",
+                  "guides.lib.berkeley.edu", "researchguides.library.yale.edu"]
+
+
+def libguide_pages(pages=120, session=None, rng=random, log=lambda m: None):
+    """Guide-page URLs from the Common Crawl index for LibGuides hosts (mostly *.libguides.com)."""
+    s = session or requests.Session()
+    s.headers["User-Agent"] = UA
+    try:
+        api = cc_latest_index(s)
+    except (requests.RequestException, ValueError, KeyError, IndexError) as e:
+        log(f"  CC index unavailable: {type(e).__name__}")
+        return []
+    out = []
+    for dom in rng.sample(LIBGUIDE_HOSTS, min(3, len(LIBGUIDE_HOSTS))):
+        try:
+            n = 0
+            for attempt in range(3):
+                t = s.get(api, timeout=40, params={"url": dom, "showNumPages": "true", "output": "json"}).text or ""
+                m = re.search(r'"pages"\s*:\s*(\d+)', t) or re.fullmatch(r"\s*(\d+)\s*", t)
+                if m:
+                    n = int(m.group(1))
+                    break
+                time.sleep(8 * (attempt + 1))
+            got = []
+            for pg in rng.sample(range(n), min(3, n)) if n else []:
+                r = s.get(api, timeout=60, params={"url": dom, "page": str(pg), "output": "json", "fl": "url,status,mime"})
+                for ln in r.text.splitlines():
+                    try:
+                        x = json.loads(ln)
+                    except ValueError:
+                        continue
+                    u = x.get("url", "")
+                    # a real guide page, not the login/search/admin plumbing
+                    if x.get("status") == "200" and "html" in x.get("mime", "") and "?" not in u \
+                            and re.search(r"/(c|ld)\.php|/guides?/|libguides\.com/[a-z]", u, re.I) \
+                            and not re.search(r"(login|/srch|/admin|/az/|api|\.css|\.js)", u, re.I):
+                        got.append(u)
+                time.sleep(1)
+            got = list(dict.fromkeys(got))
+            rng.shuffle(got)
+            log(f"  {dom}: {len(got)} guide pages in the index")
+            out += got[: pages // 2]
+        except (requests.RequestException, ValueError, TypeError) as e:
+            log(f"  LibGuides {dom}: {type(e).__name__}")
+    rng.shuffle(out)
+    return out[:pages]
+
+
+def libguides_links(pages=120, crawler=None, rng=random, log=lambda m: None):
+    """External resources linked from library subject guides. Per the probe these links are dofollow, and the
+    host library domains carry real authority; the guides point at niche project/tool/dataset sites that lapse."""
+    crawler = crawler or Crawler(delay=1.0)
+    out = []
+    urls = libguide_pages(pages, rng=rng, log=log)
+    for u in urls:
+        res = crawler.get(u)
+        if not res:
+            continue
+        host = registrable(urlparse(u).hostname or "")
+        for rec in extract_links(res[0], res[2], res[1])[0]:
+            td = rec.get("target_domain", "")
+            if td and td not in ("libguides.com", "libapps.com", "springshare.com", "doi.org") and td != host:
+                rec["via"] = "libguides"
+                out.append(rec)
+    log(f"  {len(urls)} guides read, {len(out)} external links "
+        f"({sum(r['follow'] == 'dofollow' for r in out)} dofollow)")
+    return out
+
+
+# ---- RFC citations: dofollow external URLs inside IETF RFCs (ietf.org authority, totally unspammed) ---
+def rfc_links(sample=150, session=None, rng=random, log=lambda m: None, max_rfc=9700):
+    s = session or requests.Session()
+    s.headers["User-Agent"] = UA
+    out, got = [], 0
+    for num in rng.sample(range(1, max_rfc), min(sample, max_rfc - 1)):
+        try:
+            r = s.get(f"https://www.rfc-editor.org/rfc/rfc{num}.txt", timeout=20)
+        except requests.RequestException:
+            continue
+        if r.status_code != 200 or "html" in r.headers.get("content-type", ""):
+            continue
+        got += 1
+        seen = set()
+        for m in re.finditer(r'https?://[A-Za-z0-9._~:/?#\[\]@!$&\'()*+,;=%-]+', r.text):
+            url = m.group(0).rstrip(".,;>)\"']")
+            d = registrable(urlparse(url).hostname or "")
+            if not d or d in ("rfc-editor.org", "ietf.org", "iana.org", "example.com", "example.org") or d in seen:
+                continue
+            seen.add(d)
+            rec = _rec(f"https://www.rfc-editor.org/info/rfc{num}", "rfc-editor.org", url,
+                       f"cited in RFC {num}", "rfc", follow="dofollow", reason=f"RFC {num}")
+            if rec:
+                out.append(rec)
+        time.sleep(0.25)
+    log(f"  read {got} RFCs, {len(out)} external citations")
+    return out
+
+
 # ---- old articles on top publishers / government sites (via Wayback's URL index) ------------------
 AUTHORITY_SITES = [
     # (url prefix whose OLD pages are still live, years to sample)
@@ -1736,7 +1836,7 @@ CSV_COLS = ["domain", "status", "quality", "score", "dofollow_sources", "nofollo
 def harvest(seeds=(), depth=1, max_pages=30, delay=1.0, workers=8, wiki_categories=(), wiki_limit=300, wiki_cap=2500,
             github_query=None, github_limit=30, public_only=False, sitemaps=False, ranked_sites=(),
             deadline=None, hn_months=0, debian_sample=0, cordis_sample=0, rng=random, wikidata_types=0,
-            publisher_sites=0, wikidata_old=0, dmoz_sample=0, resource_domains=0, slashdot_years=0, log=lambda msg: None):
+            publisher_sites=0, wikidata_old=0, dmoz_sample=0, resource_domains=0, slashdot_years=0, libguides_pages=0, rfc_sample=0, log=lambda msg: None):
     """Collect outbound link records from seeds, ranked sites' old pages, Wikipedia and GitHub."""
     crawler = Crawler(delay=delay, public_only=public_only, deadline=deadline)
     records = []
@@ -1808,6 +1908,22 @@ def harvest(seeds=(), depth=1, max_pages=30, delay=1.0, workers=8, wiki_categori
         end = time.time() + minutes * 60
         return Crawler(delay=delay, public_only=public_only, deadline=min(end, deadline) if deadline else end)
 
+    if libguides_pages:
+        log(f"Reading {libguides_pages} university library guides (LibGuides)...")
+        try:
+            recs = libguides_links(libguides_pages, crawler=own_crawler(10), rng=rng, log=log)
+        except Exception as e:  # noqa: BLE001
+            log(f"  failed: {type(e).__name__}: {e}")
+            recs = []
+        records.extend(recs)
+    if rfc_sample:
+        log(f"Reading {rfc_sample} RFCs for cited external sites...")
+        try:
+            recs = rfc_links(rfc_sample, rng=rng, log=log)
+        except Exception as e:  # noqa: BLE001
+            log(f"  failed: {type(e).__name__}: {e}")
+            recs = []
+        records.extend(recs)
     if slashdot_years:
         log(f"Reading old Slashdot stories from {slashdot_years} random years...")
         try:
@@ -2573,7 +2689,7 @@ def hunt(data_path="data/candidates.json", csv_path="data/latest.csv", budget_mi
          wiki_months=2, wiki_limit=90, seeds_file="seeds.txt", opr_key=None, workers=24, max_keep=15000,
          seed=None, hn_months=4, debian_sample=1500, cordis_sample=1500, cc_ranks=True,
          sd_pages=0, majestic_batch=0, cc_batch=150000, sweep_minutes=15, wayback_checks=800, wikidata_types=8,
-         publisher_sites=9, wikidata_old=3000, dmoz_sample=3000, resource_domains=4, watch_top=1500, wiki_slice=40000, wp_slice=25000, slashdot_years=3, log=print):
+         publisher_sites=9, wikidata_old=3000, dmoz_sample=3000, resource_domains=4, watch_top=1500, wiki_slice=40000, wp_slice=25000, slashdot_years=3, libguides_pages=120, rfc_sample=150, log=print):
     """Fully automatic run.
     Authority-first: StableDomains quality drop feed, a rotating batch of the Majestic Million and of the
     Common Crawl ranking (DNS + registry checks), then link discovery (ranked sites, Hacker News, Debian,
@@ -2699,9 +2815,9 @@ def hunt(data_path="data/candidates.json", csv_path="data/latest.csv", budget_mi
                       workers=workers, deadline=deadline, hn_months=hn_months, debian_sample=debian_sample,
                       cordis_sample=cordis_sample, rng=rng, wikidata_types=wikidata_types,
                       publisher_sites=publisher_sites, wikidata_old=wikidata_old, dmoz_sample=dmoz_sample,
-                      resource_domains=resource_domains, slashdot_years=slashdot_years, log=log)
+                      resource_domains=resource_domains, slashdot_years=slashdot_years, libguides_pages=libguides_pages, rfc_sample=rfc_sample, log=log)
     for v in ("crawl", "wikipedia", "hackernews", "debian", "cordis", "wikidata", "publishers", "wikidata_old",
-              "dmoz", "resources", "press", "wikicount", "wordpress", "crypto", "slashdot", "packages"):
+              "dmoz", "resources", "press", "wikicount", "wordpress", "crypto", "slashdot", "packages", "libguides", "rfc"):
         by_source[v + "_links"] = sum(1 for r in records if r.get("via") == v)
     log(f"Harvested {len(records)} links ({sum(r['follow'] == 'dofollow' for r in records)} dofollow) "
         f"to {len({r['target_domain'] for r in records})} domains.")
