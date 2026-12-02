@@ -304,7 +304,8 @@ def table_rows():
     for r in f["rows"]:
         src = real_sources(r)
         rank = str(r.get("cc_rank") or "")
-        au = df.cc_authority(int(rank)) if rank.isdigit() else 0
+        au = (df.pr_authority(r.get("cc_prval")) if r.get("cc_prval")
+              else df.cc_authority(int(rank)) if rank.isdigit() else 0) or 0
         if not src:
             if "commoncrawl" not in (r.get("via") or "") or au < 1:
                 continue

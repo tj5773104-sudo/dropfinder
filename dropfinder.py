@@ -606,11 +606,29 @@ CC_TOTAL = 1.0e8  # rows in a Common Crawl domain-ranks file; one fixed scale so
 
 
 def cc_authority(pos, total=CC_TOTAL):
-    """0-10 score from a harmonic-centrality position among `total` domains (log scale, like PageRank)."""
+    """0-10 score from a harmonic-centrality position among `total` domains (log scale). Fallback only."""
     import math
     if not pos or pos < 1:
         return None
     return round(max(0.0, 10 * (1 - math.log10(pos) / math.log10(max(total, 10)))), 1)
+
+
+# Common Crawl PageRank values span ~1e-7 (tail) to ~1.5e-2 (google). PageRank is diluted by being linked
+# only within a small cluster, so it collapses webring inflation that the rank position hides. This is the
+# real "powerful, not spammed" signal. Map log10(pr_val) from [-7, -1.8] onto 0-10.
+PR_LOG_LO, PR_LOG_HI = -7.0, -1.8
+
+
+def pr_authority(pr_val):
+    """0-10 authority from a Common Crawl domain PageRank value."""
+    import math
+    try:
+        v = float(pr_val)
+    except (TypeError, ValueError):
+        return None
+    if v <= 0:
+        return None
+    return round(min(10.0, max(0.0, 10 * (math.log10(v) - PR_LOG_LO) / (PR_LOG_HI - PR_LOG_LO))), 1)
 
 
 def cc_web_ranks(domains, session=None, log=lambda m: None, max_seconds=1200, url=None, window=None, window_out=None,
@@ -655,11 +673,12 @@ def cc_web_ranks(domains, session=None, log=lambda m: None, max_seconds=1200, ur
                 total += 1
                 key = parts[4].strip()
                 if key in want:
-                    found[want[key]] = (int(parts[0]), int(parts[2]))
+                    found[want[key]] = (int(parts[0]), int(parts[2]), float(parts[3]) if parts[3] else 0.0)
                 if window and window_out is not None and window[0] <= idx < window[1]:
                     dom = ".".join(reversed(key.decode("utf-8", "replace").split(".")))
                     if window_filter is None or window_filter(dom):
-                        window_out.append((dom, int(parts[0]), int(parts[2])))
+                        window_out.append((dom, int(parts[0]), int(parts[2]),
+                                           float(parts[3]) if parts[3] else 0.0))
             if time.time() > t_end:
                 log("  time limit reached while streaming ranks; using what was read")
                 break
@@ -673,7 +692,9 @@ def cc_web_ranks(domains, session=None, log=lambda m: None, max_seconds=1200, ur
         log(f"  Common Crawl ranks stream failed: {e}")
     if progress is not None:
         progress["rows"] = total
-    out = {d: {"cc_rank": hc, "cc_pr_rank": pr, "cc_authority": cc_authority(hc, CC_TOTAL)} for d, (hc, pr) in found.items()}
+    out = {d: {"cc_rank": hc, "cc_pr_rank": pr, "cc_prval": prv,
+               "cc_authority": pr_authority(prv) if prv else cc_authority(hc, CC_TOTAL)}
+           for d, (hc, pr, prv) in found.items()}
     log(f"  {total:,} domains scanned, {len(out)} of {len(want)} candidates ranked")
     return out
 
@@ -2741,9 +2762,10 @@ def hunt(data_path="data/candidates.json", csv_path="data/latest.csv", budget_mi
         prog = {}
         cc_web_ranks([], log=log, window=(start, start + cc_batch), window_out=win, window_filter=keep,
                      max_seconds=600, progress=prog)
-        info = {d: {"cc_rank": hc, "cc_pr_rank": pr, "cc_authority": cc_authority(hc)} for d, hc, pr in win}
+        info = {d: {"cc_rank": hc, "cc_pr_rank": pr, "cc_prval": prv,
+                    "cc_authority": pr_authority(prv) if prv else cc_authority(hc)} for d, hc, pr, prv in win}
         LAST_SWEEP_SKIPPED.clear()
-        cands = graph_scan([d for d, _, _ in win], info, log, "Web-graph sweep", sweep="registry",
+        cands = graph_scan([d for d, *_ in win], info, log, "Web-graph sweep", sweep="registry",
                            max_seconds=sweep_minutes * 60) if win else {}
         for r in graph_rows(cands, "commoncrawl", info, stamp):
             _merge(old, r, stamp)
@@ -2880,7 +2902,9 @@ def hunt(data_path="data/candidates.json", csv_path="data/latest.csv", budget_mi
             time.sleep(0.4)
         log(f"  {got} estimates received")
     for r in old.values():
-        if str(r.get("cc_rank") or "").isdigit():  # one fixed scale (older runs used a varying one)
+        if r.get("cc_prval"):  # pagerank value: collapses webring inflation (preferred)
+            r["cc_authority"] = pr_authority(r["cc_prval"])
+        elif str(r.get("cc_rank") or "").isdigit():
             r["cc_authority"] = cc_authority(int(r["cc_rank"]))
         r["est_value"] = estimate_value(r)
         r["reg_price"] = reg_price(r)
