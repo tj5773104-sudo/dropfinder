@@ -673,12 +673,12 @@ def cc_web_ranks(domains, session=None, log=lambda m: None, max_seconds=1200, ur
                 total += 1
                 key = parts[4].strip()
                 if key in want:
-                    found[want[key]] = (int(parts[0]), int(parts[2]), float(parts[3]) if parts[3] else 0.0)
+                    found[want[key]] = (int(parts[0]), int(parts[2]), float(parts[3].decode("ascii", "ignore") or 0))
                 if window and window_out is not None and window[0] <= idx < window[1]:
                     dom = ".".join(reversed(key.decode("utf-8", "replace").split(".")))
                     if window_filter is None or window_filter(dom):
                         window_out.append((dom, int(parts[0]), int(parts[2]),
-                                           float(parts[3]) if parts[3] else 0.0))
+                                           float(parts[3].decode("ascii", "ignore") or 0)))
             if time.time() > t_end:
                 log("  time limit reached while streaming ranks; using what was read")
                 break
@@ -2873,7 +2873,7 @@ def hunt(data_path="data/candidates.json", csv_path="data/latest.csv", budget_mi
                     r.update({k: v for k, v in h.items() if v not in (None, "") or k in ("real_years",)})
     # 5. Common Crawl: authority for every candidate + a rotating window of top-ranked domains to scan
     if cc_ranks and time_left("Common Crawl"):
-        need = [d for d, r in old.items() if r.get("status") != "TAKEN" and r.get("cc_rank") in (None,)]
+        need = [d for d, r in old.items() if r.get("status") != "TAKEN" and not r.get("cc_prval")]  # refresh PageRank
         log(f"Common Crawl web graph: authority for {len(need)} domains...")
         prog = {}
         found = cc_web_ranks(need, log=log, progress=prog,
@@ -2883,6 +2883,7 @@ def hunt(data_path="data/candidates.json", csv_path="data/latest.csv", budget_mi
         if prog.get("complete"):  # read the whole file: anything missing has no links at all in the graph
             for d in need:
                 old[d].setdefault("cc_rank", "")
+                old[d].setdefault("cc_prval", 0.0)  # mark checked so we don't refetch every run
         else:
             log(f"  stream stopped after {prog.get('rows', 0):,} ranks; unranked domains will be retried")
 
