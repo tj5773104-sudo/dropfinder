@@ -1237,15 +1237,17 @@ def libguide_pages(pages=120, session=None, rng=random, log=lambda m: None):
         try:
             n = 0
             for attempt in range(3):
-                t = s.get(api, timeout=40, params={"url": dom, "showNumPages": "true", "output": "json"}).text or ""
+                t = s.get(api, timeout=40, params={"url": dom, "matchType": "domain",
+                                                  "showNumPages": "true", "output": "json"}).text or ""
                 m = re.search(r'"pages"\s*:\s*(\d+)', t) or re.fullmatch(r"\s*(\d+)\s*", t)
                 if m:
                     n = int(m.group(1))
                     break
                 time.sleep(8 * (attempt + 1))
             got = []
-            for pg in rng.sample(range(n), min(3, n)) if n else []:
-                r = s.get(api, timeout=60, params={"url": dom, "page": str(pg), "output": "json", "fl": "url,status,mime"})
+            for pg in rng.sample(range(n), min(4, n)) if n else []:
+                r = s.get(api, timeout=60, params={"url": dom, "matchType": "domain", "page": str(pg),
+                                                   "output": "json", "fl": "url,status,mime"})
                 for ln in r.text.splitlines():
                     try:
                         x = json.loads(ln)
@@ -1253,9 +1255,9 @@ def libguide_pages(pages=120, session=None, rng=random, log=lambda m: None):
                         continue
                     u = x.get("url", "")
                     # a real guide page, not the login/search/admin plumbing
-                    if x.get("status") == "200" and "html" in x.get("mime", "") and "?" not in u \
-                            and re.search(r"/(c|ld)\.php|/guides?/|libguides\.com/[a-z]", u, re.I) \
-                            and not re.search(r"(login|/srch|/admin|/az/|api|\.css|\.js)", u, re.I):
+                    if x.get("status") == "200" and "html" in x.get("mime", "") \
+                            and re.search(r"(/c\.php|/ld\.php|/guides?/|[?&]g=\d|/subjects?/)", u, re.I) \
+                            and not re.search(r"(login|/srch|/admin|/az|/api|\.css|\.js|friendly)", u, re.I):
                         got.append(u)
                 time.sleep(1)
             got = list(dict.fromkeys(got))
