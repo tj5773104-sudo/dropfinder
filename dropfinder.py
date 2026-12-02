@@ -2670,7 +2670,7 @@ def hunt(data_path="data/candidates.json", csv_path="data/latest.csv", budget_mi
          wiki_months=2, wiki_limit=90, seeds_file="seeds.txt", opr_key=None, workers=24, max_keep=15000,
          seed=None, hn_months=4, debian_sample=1500, cordis_sample=1500, cc_ranks=True,
          sd_pages=0, majestic_batch=0, cc_batch=150000, sweep_minutes=15, wayback_checks=800, wikidata_types=8,
-         publisher_sites=9, wikidata_old=3000, dmoz_sample=3000, resource_domains=4, watch_top=1500, wiki_slice=40000, wp_slice=25000, slashdot_years=3, libguides_pages=120, rfc_sample=150, log=print):
+         publisher_sites=9, wikidata_old=3000, dmoz_sample=3000, resource_domains=4, watch_top=1500, wiki_slice=40000, wp_slice=25000, slashdot_years=3, libguides_pages=0, rfc_sample=150, log=print):
     """Fully automatic run.
     Authority-first: StableDomains quality drop feed, a rotating batch of the Majestic Million and of the
     Common Crawl ranking (DNS + registry checks), then link discovery (ranked sites, Hacker News, Debian,
