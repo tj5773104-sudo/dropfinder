@@ -1,7 +1,7 @@
 """Calibrate: inspect Common Crawl domain-ranks harmonic-centrality VALUES, and check they discriminate
 genuine authorities from the webring-band .org domains in our finds."""
 import zlib, requests
-UA="Mozilla/5.0 (dropfinder probe)"
+UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
 s=requests.Session(); s.headers["User-Agent"]=UA
 rel=s.get("https://index.commoncrawl.org/graphinfo.json",timeout=30).json()[0]["id"]
 url=f"https://data.commoncrawl.org/projects/hyperlinkgraph/{rel}/domain/{rel}-domain-ranks.txt.gz"
@@ -12,10 +12,8 @@ targets={".".join(reversed(d.split("."))):d for d in
           "moscowtimes.ru","australiandvd.net","erielightning.com"]}
 found={}; total=0; buf=b""; firstrows=[]; hcvals=[]
 dec=zlib.decompressobj(16+zlib.MAX_WBITS)
-r=s.get(url,stream=True,timeout=(15,120))
+r=s.get(url,stream=True,timeout=(15,180),headers={"Accept-Encoding":"identity"})
 for chunk in r.iter_content(1<<20):
-    for ln in (buf+dec.decompress(chunk)).split(b"\n")[:-1] if False else []:
-        pass
     data=buf+dec.decompress(chunk); lines=data.split(b"\n"); buf=lines.pop()
     for ln in lines:
         p=ln.split(b"\t")
@@ -28,8 +26,7 @@ for chunk in r.iter_content(1<<20):
         if key in targets:
             found[targets[key]]=(p[0].decode(),p[1].decode(),p[2].decode(),p[3].decode())
         total+=1
-    if total>1500000 or (len(found)>=len(targets)): 
-        if total>1500000: break
+    if total>1200000 and len(found)>=3: break
 r.close()
 print("\nFormat (hc_pos  hc_val  pr_pos  pr_val  host_rev):")
 for x in firstrows[:8]: print("  ",x)
