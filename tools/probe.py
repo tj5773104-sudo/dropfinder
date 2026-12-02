@@ -3,7 +3,7 @@ genuine authorities from the webring-band .org domains in our finds."""
 import zlib, requests
 UA="Mozilla/5.0 (dropfinder probe)"
 s=requests.Session(); s.headers["User-Agent"]=UA
-rel=s.get("https://index.commoncrawl.org/collinfo.json",timeout=30).json()[0]["id"]
+rel=s.get("https://index.commoncrawl.org/graphinfo.json",timeout=30).json()[0]["id"]
 url=f"https://data.commoncrawl.org/projects/hyperlinkgraph/{rel}/domain/{rel}-domain-ranks.txt.gz"
 print("ranks file:",url)
 targets={".".join(reversed(d.split("."))):d for d in
