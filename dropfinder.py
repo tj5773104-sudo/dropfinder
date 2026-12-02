@@ -1219,74 +1219,53 @@ def resource_page_links(domains=4, per_domain=30, crawler=None, rng=random, log=
 
 
 # ---- university LibGuides: curated, dofollow external link lists on library (.edu) domains -----------
-LIBGUIDE_HOSTS = ["libguides.com", "libapps.com", "guides.library.harvard.edu", "libguides.mit.edu",
-                  "guides.lib.berkeley.edu", "researchguides.library.yale.edu"]
-
-
-def libguide_pages(pages=120, session=None, rng=random, log=lambda m: None):
-    """Guide-page URLs from the Common Crawl index for LibGuides hosts (mostly *.libguides.com)."""
-    s = session or requests.Session()
-    s.headers["User-Agent"] = UA
-    try:
-        api = cc_latest_index(s)
-    except (requests.RequestException, ValueError, KeyError, IndexError) as e:
-        log(f"  CC index unavailable: {type(e).__name__}")
-        return []
-    out = []
-    for dom in rng.sample(LIBGUIDE_HOSTS, min(3, len(LIBGUIDE_HOSTS))):
-        try:
-            n = 0
-            for attempt in range(3):
-                t = s.get(api, timeout=40, params={"url": dom, "matchType": "domain",
-                                                  "showNumPages": "true", "output": "json"}).text or ""
-                m = re.search(r'"pages"\s*:\s*(\d+)', t) or re.fullmatch(r"\s*(\d+)\s*", t)
-                if m:
-                    n = int(m.group(1))
-                    break
-                time.sleep(8 * (attempt + 1))
-            got = []
-            for pg in rng.sample(range(n), min(4, n)) if n else []:
-                r = s.get(api, timeout=60, params={"url": dom, "matchType": "domain", "page": str(pg),
-                                                   "output": "json", "fl": "url,status,mime"})
-                for ln in r.text.splitlines():
-                    try:
-                        x = json.loads(ln)
-                    except ValueError:
-                        continue
-                    u = x.get("url", "")
-                    # a real guide page, not the login/search/admin plumbing
-                    if x.get("status") == "200" and "html" in x.get("mime", "") \
-                            and re.search(r"(/c\.php|/ld\.php|/guides?/|[?&]g=\d|/subjects?/)", u, re.I) \
-                            and not re.search(r"(login|/srch|/admin|/az|/api|\.css|\.js|friendly)", u, re.I):
-                        got.append(u)
-                time.sleep(1)
-            got = list(dict.fromkeys(got))
-            rng.shuffle(got)
-            log(f"  {dom}: {len(got)} guide pages in the index")
-            out += got[: pages // 2]
-        except (requests.RequestException, ValueError, TypeError) as e:
-            log(f"  LibGuides {dom}: {type(e).__name__}")
-    rng.shuffle(out)
-    return out[:pages]
+# Crawled directly from known library-guide hosts (Common Crawl doesn't index these well). High-authority
+# .edu/.gov/.ac.uk library domains; subject guides link out to niche project/tool/dataset sites that lapse.
+LIBGUIDE_SEEDS = [
+    "https://guides.library.harvard.edu/", "https://libguides.mit.edu/", "https://guides.lib.berkeley.edu/",
+    "https://researchguides.library.yale.edu/", "https://guides.library.cornell.edu/",
+    "https://libguides.princeton.edu/", "https://guides.lib.umich.edu/", "https://libguides.usc.edu/",
+    "https://guides.lib.uw.edu/", "https://libguides.bodleian.ox.ac.uk/", "https://libguides.cam.ac.uk/",
+    "https://guides.lib.unc.edu/", "https://libguides.nypl.org/", "https://guides.loc.gov/",
+    "https://libguides.stanford.edu/", "https://guides.library.ucla.edu/",
+]
+GUIDE_LINK_RE = re.compile(r"(/c\.php\?g=\d|/ld\.php\?|/guides?/|/subjects?/|/sb\.php\?)", re.I)
 
 
 def libguides_links(pages=120, crawler=None, rng=random, log=lambda m: None):
-    """External resources linked from library subject guides. Per the probe these links are dofollow, and the
-    host library domains carry real authority; the guides point at niche project/tool/dataset sites that lapse."""
+    """External resources linked from university library subject guides (probe-verified dofollow). Crawl a
+    sample of library-guide hosts, follow their internal guide links, and harvest the outbound links."""
     crawler = crawler or Crawler(delay=1.0)
-    out = []
-    urls = libguide_pages(pages, rng=rng, log=log)
-    for u in urls:
-        res = crawler.get(u)
+    hosts = rng.sample(LIBGUIDE_SEEDS, min(6, len(LIBGUIDE_SEEDS)))
+    per_host = max(4, pages // len(hosts))
+    out, read = [], 0
+    for home in hosts:
+        if crawler.expired():
+            break
+        res = crawler.get(home)
         if not res:
+            log(f"  {home}: unreachable")
             continue
-        host = registrable(urlparse(u).hostname or "")
-        for rec in extract_links(res[0], res[2], res[1])[0]:
-            td = rec.get("target_domain", "")
-            if td and td not in ("libguides.com", "libapps.com", "springshare.com", "doi.org") and td != host:
-                rec["via"] = "libguides"
-                out.append(rec)
-    log(f"  {len(urls)} guides read, {len(out)} external links "
+        host = registrable(urlparse(home).hostname or "")
+        _, internal = extract_links(res[0], res[2], res[1])
+        guides = [u for u in internal if GUIDE_LINK_RE.search(u) and registrable(urlparse(u).hostname or "") == host]
+        rng.shuffle(guides)
+        n0 = len(out)
+        for gu in guides[:per_host]:
+            if crawler.expired():
+                break
+            r2 = crawler.get(gu)
+            if not r2:
+                continue
+            read += 1
+            recs, _ = extract_links(r2[0], r2[2], r2[1])
+            for rec in recs:
+                td = rec.get("target_domain", "")
+                if td and td not in ("libguides.com", "libapps.com", "springshare.com", "doi.org") and td != host:
+                    rec["via"] = "libguides"
+                    out.append(rec)
+        log(f"  {host}: {min(len(guides), per_host)} guides, {len(out) - n0} external links")
+    log(f"  {read} guides read, {len(out)} external links "
         f"({sum(r['follow'] == 'dofollow' for r in out)} dofollow)")
     return out
 
