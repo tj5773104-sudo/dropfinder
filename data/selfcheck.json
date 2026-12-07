@@ -1,5 +1,5 @@
 {
- "generated": "2026-11-30T17:23:09Z",
+ "generated": "2026-12-07T17:29:37Z",
  "sites": [
   {
    "site": "tradingmind.net",
@@ -55,7 +55,7 @@
     {
      "site": "mintpress.xyz",
      "kind": "stylesheet",
-     "resource": "https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Unbounded:wght@700;800;900&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600;700&family=Oswald:wght@500;600;700&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap",
+     "resource": "https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Unbounded:wght@700;800;900&family=Londrina+Solid:wght@400;900&family=Patrick+Hand&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600;700&family=Oswald:wght@500;600;700&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap",
      "resource_domain": "googleapis.com",
      "page": "https://memepress.xyz/",
      "status": "REGISTERED",
@@ -65,17 +65,7 @@
     {
      "site": "mintpress.xyz",
      "kind": "script",
-     "resource": "https://memepress.xyz/assets/index-C74aCrUe.js",
-     "resource_domain": "memepress.xyz",
-     "page": "https://memepress.xyz/",
-     "status": "REGISTERED",
-     "severity": "high",
-     "risk": false
-    },
-    {
-     "site": "mintpress.xyz",
-     "kind": "preload-script",
-     "resource": "https://memepress.xyz/assets/jsx-runtime-d5rYQebX.js",
+     "resource": "https://memepress.xyz/assets/index-CBSHtoNB.js",
      "resource_domain": "memepress.xyz",
      "page": "https://memepress.xyz/",
      "status": "REGISTERED",
@@ -85,7 +75,7 @@
     {
      "site": "mintpress.xyz",
      "kind": "stylesheet",
-     "resource": "https://memepress.xyz/assets/index-B5rbBqok.css",
+     "resource": "https://memepress.xyz/assets/index-CL4kDVIQ.css",
      "resource_domain": "memepress.xyz",
      "page": "https://memepress.xyz/",
      "status": "REGISTERED",
