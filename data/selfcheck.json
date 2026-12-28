@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-14T23:18:28Z",
+ "generated": "2026-12-28T14:47:11Z",
  "sites": [
   {
    "site": "tradingmind.net",
@@ -65,7 +65,7 @@
     {
      "site": "mintpress.xyz",
      "kind": "script",
-     "resource": "https://memepress.xyz/assets/index-CBSHtoNB.js",
+     "resource": "https://memepress.xyz/assets/index-DOSVm3T6.js",
      "resource_domain": "memepress.xyz",
      "page": "https://memepress.xyz/",
      "status": "REGISTERED",
@@ -75,7 +75,7 @@
     {
      "site": "mintpress.xyz",
      "kind": "stylesheet",
-     "resource": "https://memepress.xyz/assets/index-CL4kDVIQ.css",
+     "resource": "https://memepress.xyz/assets/index-BdE6aLdI.css",
      "resource_domain": "memepress.xyz",
      "page": "https://memepress.xyz/",
      "status": "REGISTERED",
